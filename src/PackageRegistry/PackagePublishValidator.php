@@ -160,6 +160,9 @@ final class PackagePublishValidator
             foreach ($this->validateScriptManifest($manifest, $allowMissingVideoDemo) as $err) {
                 $errors[] = $err;
             }
+            foreach ($this->validateAndNormalizeVerifierMetadata($manifest) as $err) {
+                $errors[] = $err;
+            }
         }
 
         if ($errors !== []) {
@@ -332,9 +335,20 @@ final class PackagePublishValidator
             }
         }
 
-        $resultType = $manifest['result_type'] ?? 'status';
-        if (! in_array($resultType, ['status', 'collection'], true)) {
+        $resultTypeRaw = $manifest['result_type'] ?? 'status';
+        if ($resultTypeRaw !== null && ! is_string($resultTypeRaw) && ! is_int($resultTypeRaw) && ! is_float($resultTypeRaw)) {
             $errors[] = 'script_result_type_invalid';
+            $resultType = '';
+        } else {
+            $resultType = is_string($resultTypeRaw)
+                ? strtolower(trim($resultTypeRaw))
+                : strtolower(trim((string) $resultTypeRaw));
+            if ($resultType === '') {
+                $resultType = 'status';
+            }
+            if (! in_array($resultType, ['status', 'collection'], true)) {
+                $errors[] = 'script_result_type_invalid';
+            }
         }
 
         if ($resultType === 'collection') {
@@ -358,6 +372,89 @@ final class PackagePublishValidator
         }
 
         return $errors;
+    }
+
+    /**
+     * Fail-closed verifier metadata for Script packages.
+     *
+     * Official fields: business_verification (primary), verification_mode (legacy alias).
+     * Canonical values: wordpress_draft | status_execution.
+     * Accepted aliases: wp_draft → wordpress_draft; status | none → status_execution.
+     * Undeclared fields remain valid for legacy packages (title / default status fallbacks live on Client).
+     *
+     * @param  array<string, mixed>  $manifest
+     * @return list<string>
+     */
+    private function validateAndNormalizeVerifierMetadata(array &$manifest): array
+    {
+        $errors = [];
+        $primary = $this->readVerifierField($manifest, 'business_verification');
+        $alias = $this->readVerifierField($manifest, 'verification_mode');
+
+        if ($primary['bad_type'] || $alias['bad_type']) {
+            $errors[] = 'script_verifier_invalid_type';
+        }
+        if ($primary['present'] && ! $primary['bad_type'] && $primary['canonical'] === null) {
+            $errors[] = 'script_verifier_unsupported';
+        }
+        if ($alias['present'] && ! $alias['bad_type'] && $alias['canonical'] === null) {
+            $errors[] = 'script_verifier_unsupported';
+        }
+        if (
+            $primary['present']
+            && $alias['present']
+            && is_string($primary['canonical'])
+            && is_string($alias['canonical'])
+            && $primary['canonical'] !== $alias['canonical']
+        ) {
+            $errors[] = 'script_verifier_conflict';
+        }
+
+        if ($errors !== []) {
+            return array_values(array_unique($errors));
+        }
+
+        if ($primary['present'] && is_string($primary['canonical'])) {
+            $manifest['business_verification'] = $primary['canonical'];
+        }
+        if ($alias['present'] && is_string($alias['canonical'])) {
+            $manifest['verification_mode'] = $alias['canonical'];
+        }
+
+        return [];
+    }
+
+    /**
+     * @param  array<string, mixed>  $manifest
+     * @return array{present: bool, canonical: ?string, bad_type: bool}
+     */
+    private function readVerifierField(array $manifest, string $key): array
+    {
+        if (! array_key_exists($key, $manifest)) {
+            return ['present' => false, 'canonical' => null, 'bad_type' => false];
+        }
+
+        $raw = $manifest[$key];
+        if ($raw === null || $raw === '') {
+            return ['present' => false, 'canonical' => null, 'bad_type' => false];
+        }
+
+        if (! is_string($raw)) {
+            return ['present' => true, 'canonical' => null, 'bad_type' => true];
+        }
+
+        $trimmed = strtolower(trim($raw));
+        if ($trimmed === '') {
+            return ['present' => false, 'canonical' => null, 'bad_type' => false];
+        }
+
+        $canonical = match ($trimmed) {
+            'wordpress_draft', 'wp_draft' => 'wordpress_draft',
+            'status_execution', 'status', 'none' => 'status_execution',
+            default => null,
+        };
+
+        return ['present' => true, 'canonical' => $canonical, 'bad_type' => false];
     }
 
     /**

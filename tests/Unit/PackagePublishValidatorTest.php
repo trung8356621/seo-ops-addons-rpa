@@ -478,4 +478,80 @@ final class PackagePublishValidatorTest extends TestCase
             )
         );
     }
+
+    /** @return array<string, mixed> */
+    private function scriptVerifierPayload(array $manifestOver = []): array
+    {
+        return [
+            'package_key' => 'e20.verifier.contract.script',
+            'kind' => 'script',
+            'name' => 'Verifier Contract Script',
+            'version' => '1',
+            'schema_version' => 1,
+            'manifest' => array_replace([
+                'script_id' => 'e20-verifier-contract',
+                'result_type' => 'status',
+                'variables' => [],
+                'steps' => [['id' => 's1', 'action' => 'CLICK_TARGET']],
+            ], $manifestOver),
+        ];
+    }
+
+    public function test_script_accepts_undeclared_verifier_for_legacy_packages(): void
+    {
+        $result = $this->validator->validate(
+            $this->scriptVerifierPayload(),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertTrue($result['ok'], json_encode($result['errors'] ?? []));
+        self::assertArrayNotHasKey('business_verification', $result['data']['manifest']);
+        self::assertArrayNotHasKey('verification_mode', $result['data']['manifest']);
+    }
+
+    public function test_script_normalizes_verifier_aliases(): void
+    {
+        $result = $this->validator->validate(
+            $this->scriptVerifierPayload([
+                'business_verification' => 'wp_draft',
+                'verification_mode' => 'wordpress_draft',
+            ]),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertTrue($result['ok'], json_encode($result['errors'] ?? []));
+        self::assertSame('wordpress_draft', $result['data']['manifest']['business_verification']);
+        self::assertSame('wordpress_draft', $result['data']['manifest']['verification_mode']);
+    }
+
+    public function test_script_rejects_conflicting_verifier_aliases(): void
+    {
+        $result = $this->validator->validate(
+            $this->scriptVerifierPayload([
+                'business_verification' => 'status_execution',
+                'verification_mode' => 'wordpress_draft',
+            ]),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertFalse($result['ok']);
+        self::assertContains('script_verifier_conflict', $result['errors']);
+    }
+
+    public function test_script_rejects_unsupported_verifier(): void
+    {
+        $result = $this->validator->validate(
+            $this->scriptVerifierPayload(['business_verification' => 'unrecognized_verifier']),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertFalse($result['ok']);
+        self::assertContains('script_verifier_unsupported', $result['errors']);
+    }
+
+    public function test_script_rejects_invalid_verifier_type(): void
+    {
+        $result = $this->validator->validate(
+            $this->scriptVerifierPayload(['business_verification' => ['mode' => 'status_execution']]),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertFalse($result['ok']);
+        self::assertContains('script_verifier_invalid_type', $result['errors']);
+    }
 }
