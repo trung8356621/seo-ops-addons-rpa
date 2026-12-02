@@ -378,8 +378,9 @@ final class PackagePublishValidator
      * Fail-closed verifier metadata for Script packages.
      *
      * Official fields: business_verification (primary), verification_mode (legacy alias).
-     * Canonical values: wordpress_draft | status_execution.
-     * Accepted aliases: wp_draft → wordpress_draft; status | none → status_execution.
+     * Canonical values: wordpress_draft | status_execution | sandbox_post_presence.
+     * Accepted aliases: wp_draft → wordpress_draft; status | none → status_execution;
+     * sandbox_post | qa_sandbox_post | qa_sandbox_facebook_post → sandbox_post_presence.
      * Undeclared fields remain valid for legacy packages (title / default status fallbacks live on Client).
      *
      * @param  array<string, mixed>  $manifest
@@ -453,6 +454,7 @@ final class PackagePublishValidator
         $canonical = match ($trimmed) {
             'wordpress_draft', 'wp_draft' => 'wordpress_draft',
             'status_execution', 'status', 'none' => 'status_execution',
+            'sandbox_post_presence', 'sandbox_post', 'qa_sandbox_post', 'qa_sandbox_facebook_post' => 'sandbox_post_presence',
             default => null,
         };
 

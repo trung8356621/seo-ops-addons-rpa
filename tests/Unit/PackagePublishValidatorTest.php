@@ -522,6 +522,18 @@ final class PackagePublishValidatorTest extends TestCase
         self::assertSame('wordpress_draft', $result['data']['manifest']['verification_mode']);
     }
 
+    public function test_script_accepts_sandbox_post_presence_verifier(): void
+    {
+        $result = $this->validator->validate(
+            $this->scriptVerifierPayload([
+                'business_verification' => 'qa_sandbox_post',
+            ]),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertTrue($result['ok'], json_encode($result['errors'] ?? []));
+        self::assertSame('sandbox_post_presence', $result['data']['manifest']['business_verification']);
+    }
+
     public function test_script_rejects_conflicting_verifier_aliases(): void
     {
         $result = $this->validator->validate(
