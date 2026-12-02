@@ -1146,7 +1146,8 @@ final class CampaignV2PlanService
 
             $canRetry = false;
             if ($campaignAllowsRetry) {
-                if ($st === CampaignContentStatus::FailedLocked->value || $st === CampaignContentStatus::Unknown->value) {
+                // Unknown stays locked for ordinary retry — side-effect risk; manual reconciliation only.
+                if ($st === CampaignContentStatus::FailedLocked->value) {
                     $canRetry = true;
                 } elseif ($st === CampaignContentStatus::Pending->value
                     && ! $hasActiveJobForRow

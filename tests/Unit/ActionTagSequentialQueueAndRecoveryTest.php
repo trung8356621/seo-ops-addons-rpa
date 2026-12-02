@@ -1770,12 +1770,20 @@ final class ActionTagSequentialQueueAndRecoveryTest extends TestCase
         );
         self::assertSame(422, $lateRetry->getStatusCode());
 
-        // Unknown -> can_retry=true on head, false on others
+        // Unknown -> ordinary can_retry=false (side-effect risk; manual reconciliation only)
         $this->claimAndFinish($client['agent'], $client['session'], 'unknown', 'HUMAN_REQUIRED');
         $dtoUnknown = $this->campaigns->detailDto($camp->fresh());
         $byIdUnknown = collect($dtoUnknown['contents'])->keyBy('id');
-        self::assertTrue($byIdUnknown[$items[0]->content_uuid]['can_retry']);
+        self::assertFalse($byIdUnknown[$items[0]->content_uuid]['can_retry']);
         self::assertFalse($byIdUnknown[$items[1]->content_uuid]['can_retry']);
+        $unknownRetry = $this->contentController->retry(
+            Request::create('/', 'POST', ['idempotency_key' => 'retry-unknown-blocked']),
+            $items[0]->content_uuid,
+        );
+        self::assertSame(422, $unknownRetry->getStatusCode());
+        $unknownBody = $unknownRetry->getData(true);
+        self::assertContains('unknown_retry_requires_manual_reconciliation', $unknownBody['errors'] ?? []);
+        self::assertSame(CampaignContentStatus::Unknown->value, $items[0]->fresh()->status);
     }
 
     public function test_user_block_and_unblock_semantics_concurrency_idempotency_and_legacy_compat(): void

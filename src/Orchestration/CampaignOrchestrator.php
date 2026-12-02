@@ -1165,13 +1165,18 @@ final class CampaignOrchestrator
                 $canRetryPendingGated = $status === CampaignContentStatus::Pending
                     && $isV2
                     && $this->isPendingContentEligibleForGateRecovery($campaign, $locked);
-                if ($status !== CampaignContentStatus::FailedLocked
-                    && $status !== CampaignContentStatus::Unknown
-                    && ! $canRetryPendingGated) {
+
+                // Unknown may already have applied a side effect before terminal result.
+                // Ordinary Admin retry must NOT reopen without dedicated manual reconciliation
+                // (safety evidence / business decision). FailedLocked and gated Pending remain valid.
+                if ($status === CampaignContentStatus::Unknown) {
+                    return ['ok' => false, 'errors' => ['unknown_retry_requires_manual_reconciliation']];
+                }
+                if ($status !== CampaignContentStatus::FailedLocked && ! $canRetryPendingGated) {
                     return ['ok' => false, 'errors' => ['content_not_retryable']];
                 }
 
-                // Unknown keeps global lease until Admin acts — release before new attempt.
+                // FailedLocked / gated Pending: release prior active shell before new attempt.
                 // Attempt rows stay durable; job shell leaves ACTIVE_STATUSES so a fresh lease can be acquired.
                 if ($locked->current_job_id) {
                     $prev = SaJob::query()->where('id', $locked->current_job_id)->lockForUpdate()->first();

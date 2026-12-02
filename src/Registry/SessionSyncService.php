@@ -6,6 +6,7 @@ namespace Omnichannel\Addons\SocialAutomation\Registry;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Omnichannel\Addons\SocialAutomation\Domain\AccountBusinessIdLookup;
 use Omnichannel\Addons\SocialAutomation\Domain\CampaignResourceRecheckNudge;
 use Omnichannel\Addons\SocialAutomation\Domain\OnlineStateCalculator;
 use Omnichannel\Addons\SocialAutomation\Domain\SessionSignalState;
@@ -168,10 +169,9 @@ final class SessionSyncService
                     // never a first-insert gate (Checkpoint remains authoritative for auth).
                     $rawSignal = is_array($item['session_signal'] ?? null) ? $item['session_signal'] : [];
 
-                    $accountModel = SaAccount::query()
-                        ->where('account_uuid', $targetAccountId)
-                        ->orWhere('id', $targetAccountId)
-                        ->first();
+                    // Exact string UUID match; numeric id only when input is pure digits.
+                    // Never OR uuid-looking values against integer id (MySQL coerces "5aff…" → 5).
+                    $accountModel = AccountBusinessIdLookup::find($targetAccountId);
 
                     if (! $accountModel instanceof SaAccount) {
                         throw new \DomainException('account_not_found:'.$targetAccountId);

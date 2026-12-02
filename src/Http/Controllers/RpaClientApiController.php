@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Omnichannel\Addons\SocialAutomation\Contracts\SaAccountRepositoryContract;
+use Omnichannel\Addons\SocialAutomation\Domain\AccountBusinessIdLookup;
 use Omnichannel\Addons\SocialAutomation\Domain\AccountCredentialGate;
 use Omnichannel\Addons\SocialAutomation\Domain\AccountSiteUrlResolver;
 use Omnichannel\Addons\SocialAutomation\Domain\AgentKindPolicy;
@@ -468,12 +469,7 @@ final class RpaClientApiController extends Controller
             return new JsonResponse(['ok' => false, 'error' => 'unauthenticated'], 401);
         }
         $installationId = (string) $clientKey->installation_id;
-        $account = SaAccount::query()->where(function ($query) use ($accountId): void {
-            $query->where('account_uuid', $accountId);
-            if (ctype_digit($accountId)) {
-                $query->orWhere('id', (int) $accountId);
-            }
-        })->first();
+        $account = AccountBusinessIdLookup::find($accountId);
         if (! $account instanceof SaAccount) {
             return new JsonResponse(['ok' => false, 'error' => 'account_not_found'], 404);
         }
@@ -495,12 +491,7 @@ final class RpaClientApiController extends Controller
         }
 
         $browserId = trim((string) ($request->query('browser_id') ?? $request->input('browser_id') ?? ''));
-        $account = SaAccount::query()->where(function ($query) use ($accountId): void {
-            $query->where('account_uuid', $accountId);
-            if (ctype_digit($accountId)) {
-                $query->orWhere('id', (int) $accountId);
-            }
-        })->first();
+        $account = AccountBusinessIdLookup::find($accountId);
 
         $agent = $this->agents->findClientByApiKeyId((int) $clientKey->id);
         $session = null;
@@ -659,12 +650,7 @@ final class RpaClientApiController extends Controller
         }
 
         $installationId = (string) $clientKey->installation_id;
-        $account = SaAccount::query()->where(function ($query) use ($accountId): void {
-            $query->where('account_uuid', $accountId);
-            if (ctype_digit($accountId)) {
-                $query->orWhere('id', (int) $accountId);
-            }
-        })->first();
+        $account = AccountBusinessIdLookup::find($accountId);
 
         if (! $account instanceof SaAccount) {
             return new JsonResponse(['ok' => false, 'error' => 'account_not_found', 'errors' => ['account_not_found']], 404);
@@ -724,12 +710,7 @@ final class RpaClientApiController extends Controller
         }
 
         $installationId = (string) $clientKey->installation_id;
-        $account = SaAccount::query()->where(function ($query) use ($accountId): void {
-            $query->where('account_uuid', $accountId);
-            if (ctype_digit($accountId)) {
-                $query->orWhere('id', (int) $accountId);
-            }
-        })->first();
+        $account = AccountBusinessIdLookup::find($accountId);
         if (! $account instanceof SaAccount) {
             return new JsonResponse(['ok' => false, 'error' => 'account_not_found', 'errors' => ['account_not_found']], 404);
         }
@@ -886,12 +867,7 @@ final class RpaClientApiController extends Controller
         }
 
         $installationId = (string) $clientKey->installation_id;
-        $account = SaAccount::query()->where(function ($query) use ($accountId): void {
-            $query->where('account_uuid', $accountId);
-            if (ctype_digit($accountId)) {
-                $query->orWhere('id', (int) $accountId);
-            }
-        })->first();
+        $account = AccountBusinessIdLookup::find($accountId);
         if (! $account instanceof SaAccount) {
             return new JsonResponse(['ok' => false, 'error' => 'account_not_found', 'errors' => ['account_not_found']], 404);
         }
