@@ -430,13 +430,14 @@ final class PackagePublishValidator
      */
     private function readVerifierField(array $manifest, string $key): array
     {
+        // Presence-based: omitted key ≠ explicit null / empty string.
         if (! array_key_exists($key, $manifest)) {
             return ['present' => false, 'canonical' => null, 'bad_type' => false];
         }
 
         $raw = $manifest[$key];
-        if ($raw === null || $raw === '') {
-            return ['present' => false, 'canonical' => null, 'bad_type' => false];
+        if ($raw === null) {
+            return ['present' => true, 'canonical' => null, 'bad_type' => true];
         }
 
         if (! is_string($raw)) {
@@ -445,7 +446,8 @@ final class PackagePublishValidator
 
         $trimmed = strtolower(trim($raw));
         if ($trimmed === '') {
-            return ['present' => false, 'canonical' => null, 'bad_type' => false];
+            // Key present with empty/whitespace — not undeclared; unsupported verifier value.
+            return ['present' => true, 'canonical' => null, 'bad_type' => false];
         }
 
         $canonical = match ($trimmed) {

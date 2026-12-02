@@ -554,4 +554,31 @@ final class PackagePublishValidatorTest extends TestCase
         self::assertFalse($result['ok']);
         self::assertContains('script_verifier_invalid_type', $result['errors']);
     }
+
+    public function test_script_rejects_explicit_null_verifier(): void
+    {
+        $primary = $this->validator->validate(
+            $this->scriptVerifierPayload(['business_verification' => null]),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertFalse($primary['ok']);
+        self::assertContains('script_verifier_invalid_type', $primary['errors']);
+
+        $alias = $this->validator->validate(
+            $this->scriptVerifierPayload(['verification_mode' => null]),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertFalse($alias['ok']);
+        self::assertContains('script_verifier_invalid_type', $alias['errors']);
+    }
+
+    public function test_script_rejects_empty_string_verifier(): void
+    {
+        $result = $this->validator->validate(
+            $this->scriptVerifierPayload(['business_verification' => '']),
+            ['allow_missing_video_demo' => true]
+        );
+        self::assertFalse($result['ok']);
+        self::assertContains('script_verifier_unsupported', $result['errors']);
+    }
 }
