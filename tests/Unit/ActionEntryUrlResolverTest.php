@@ -208,6 +208,47 @@ final class ActionEntryUrlResolverTest extends TestCase
         self::assertSame('https://congtybalo.com/wp-admin/post-new.php?post_type=post', $ctxAbs['resolved_url']);
     }
 
+    public function test_interpolates_group_placeholder_from_job_input_before_encoding(): void
+    {
+        $fx = $this->seedSiteAndClient('qa_sandbox_facebook', 'http://127.0.0.1:4174', '/facebook/groups/{group}');
+        $job = new SaJob([
+            'package_key' => 'qa_sandbox_facebook.create_post',
+            'payload' => [
+                'action_tag_key' => 'qa_sandbox_facebook.create_post',
+                'input' => ['group' => 'product-builders', 'post_text' => 'hello'],
+            ],
+        ]);
+
+        $ctx = $this->resolver->resolveForJob($job, $fx['account']);
+        self::assertNotNull($ctx);
+        self::assertSame('http://127.0.0.1:4174/facebook/groups/product-builders', $ctx['resolved_url']);
+        self::assertStringNotContainsString('%7B', $ctx['resolved_url']);
+        self::assertStringNotContainsString('{group}', $ctx['resolved_url']);
+
+        $ctxStudio = $this->resolver->resolveForJob(new SaJob([
+            'package_key' => 'qa_sandbox_facebook.create_post',
+            'payload' => [
+                'action_tag_key' => 'qa_sandbox_facebook.create_post',
+                'input' => ['group' => 'studio-42'],
+            ],
+        ]), $fx['account']);
+        self::assertNotNull($ctxStudio);
+        self::assertSame('http://127.0.0.1:4174/facebook/groups/studio-42', $ctxStudio['resolved_url']);
+    }
+
+    public function test_rejects_unresolved_group_placeholder(): void
+    {
+        $fx = $this->seedSiteAndClient('qa_sandbox_facebook', 'http://127.0.0.1:4174', '/facebook/groups/{group}');
+        $job = new SaJob([
+            'package_key' => 'qa_sandbox_facebook.create_post',
+            'payload' => [
+                'action_tag_key' => 'qa_sandbox_facebook.create_post',
+                'input' => ['post_text' => 'no group'],
+            ],
+        ]);
+        self::assertNull($this->resolver->resolveForJob($job, $fx['account']));
+    }
+
     public function test_rejects_unsafe_cross_origin_auth_path_mismatched_account_and_missing_url(): void
     {
         $fx = $this->seedSiteAndClient('maytuicanvas', 'https://maytuicanvas.com', '/wp-admin/post-new.php');

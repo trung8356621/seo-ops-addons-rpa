@@ -11,6 +11,7 @@ use Omnichannel\Addons\SocialAutomation\Models\SaCampaign;
 use Omnichannel\Addons\SocialAutomation\Models\SaJob;
 use Omnichannel\Addons\SocialAutomation\Models\SaPath;
 use Omnichannel\Addons\SocialAutomation\Models\SaSite;
+use Omnichannel\Addons\SocialAutomation\Support\PathPatternResolver;
 use Omnichannel\Addons\SocialAutomation\Support\SocialAutomationSchema;
 
 /**
@@ -89,7 +90,8 @@ final class ActionEntryUrlResolver
             return null;
         }
 
-        $resolvedUrl = $this->resolveDestinationUrl($baseUrl, $pattern);
+        $inputValues = $this->extractPathInputValues($job, $path);
+        $resolvedUrl = $this->resolveDestinationUrl($baseUrl, $pattern, $inputValues);
         if ($resolvedUrl === null) {
             return null;
         }
@@ -102,6 +104,63 @@ final class ActionEntryUrlResolver
             'site_key' => $site?->key,
             'action_tag_key' => (string) $tag->tag_key,
         ];
+    }
+
+    /**
+     * Collect Campaign/job input values for path placeholders ({group}, {group_id}, …).
+     * Placeholders are required — never navigate with unresolved `{…}` segments.
+     *
+     * @return array<string, string>
+     */
+    private function extractPathInputValues(SaJob $job, SaPath $path): array
+    {
+        $payload = is_array($job->payload ?? null) ? $job->payload : [];
+        $sources = [];
+        foreach (['input', 'frozen_input', 'path_inputs', 'parameters'] as $key) {
+            if (is_array($payload[$key] ?? null)) {
+                $sources[] = $payload[$key];
+            }
+        }
+        if (is_array($payload['resolved_script_context']['input'] ?? null)) {
+            $sources[] = $payload['resolved_script_context']['input'];
+        }
+
+        $flat = [];
+        foreach ($sources as $source) {
+            foreach ($source as $key => $value) {
+                if (! is_string($key) || $key === '') {
+                    continue;
+                }
+                if (is_string($value) || is_numeric($value)) {
+                    $trimmed = trim((string) $value);
+                    if ($trimmed !== '' && ! array_key_exists($key, $flat)) {
+                        $flat[$key] = $trimmed;
+                    }
+                }
+            }
+        }
+
+        // Alias common Campaign keys onto path placeholder names.
+        $aliases = [
+            'group' => ['group_id', 'group_slug', 'group_key'],
+            'group_id' => ['group', 'group_slug', 'group_key'],
+            'group_slug' => ['group', 'group_id', 'group_key'],
+        ];
+        $expected = PathPatternResolver::parseInputs((string) ($path->url_pattern ?? ''));
+        foreach ($expected as $input) {
+            $placeholder = (string) ($input['key'] ?? '');
+            if ($placeholder === '' || (isset($flat[$placeholder]) && $flat[$placeholder] !== '')) {
+                continue;
+            }
+            foreach ($aliases[$placeholder] ?? [] as $alias) {
+                if (isset($flat[$alias]) && $flat[$alias] !== '') {
+                    $flat[$placeholder] = $flat[$alias];
+                    break;
+                }
+            }
+        }
+
+        return $flat;
     }
 
     /**
@@ -166,13 +225,34 @@ final class ActionEntryUrlResolver
         return null;
     }
 
-    private function resolveDestinationUrl(?string $baseUrl, string $pattern): ?string
+    /**
+     * @param  array<string, string>  $inputValues
+     */
+    private function resolveDestinationUrl(?string $baseUrl, string $pattern, array $inputValues = []): ?string
     {
         if (str_starts_with($pattern, '//') || str_contains($pattern, '\\')) {
             return null;
         }
 
+        $placeholders = PathPatternResolver::parseInputs($pattern);
+
         if (preg_match('~^https?://~i', $pattern) === 1) {
+            if ($placeholders !== []) {
+                $interpolated = $this->interpolateAbsolutePattern($pattern, $placeholders, $inputValues);
+                if ($interpolated === null) {
+                    return null;
+                }
+                $abs = $this->validateSafeHttpUrl($interpolated);
+                if ($abs === null) {
+                    return null;
+                }
+                if ($baseUrl !== null && ! $this->sameOrigin($baseUrl, $abs)) {
+                    return null;
+                }
+
+                return $abs;
+            }
+
             $abs = $this->validateSafeHttpUrl($pattern);
             if ($abs === null) {
                 return null;
@@ -193,7 +273,50 @@ final class ActionEntryUrlResolver
             return null;
         }
 
-        return rtrim($baseUrl, '/').'/'.ltrim($pattern, '/');
+        if ($placeholders !== []) {
+            $resolved = PathPatternResolver::resolveUrl($baseUrl, $pattern, $inputValues);
+            if (! $resolved['valid'] || str_contains($resolved['url'], '{')) {
+                return null;
+            }
+            $safe = $this->validateSafeHttpUrl($resolved['url']);
+            if ($safe === null || ! $this->sameOrigin($baseUrl, $safe)) {
+                return null;
+            }
+
+            return $safe;
+        }
+
+        // No placeholders: keep legacy join (preserve query strings on relative patterns).
+        $joined = rtrim($baseUrl, '/').'/'.ltrim($pattern, '/');
+        $safe = $this->validateSafeHttpUrl($joined);
+        if ($safe === null || str_contains($safe, '{')) {
+            return null;
+        }
+
+        return $safe;
+    }
+
+    /**
+     * @param  list<array{key: string, type: string, required: bool}>  $placeholders
+     * @param  array<string, string>  $inputValues
+     */
+    private function interpolateAbsolutePattern(string $pattern, array $placeholders, array $inputValues): ?string
+    {
+        $out = $pattern;
+        foreach ($placeholders as $input) {
+            $key = (string) ($input['key'] ?? '');
+            $val = isset($inputValues[$key]) ? trim((string) $inputValues[$key]) : '';
+            if ($key === '' || $val === '') {
+                return null;
+            }
+            // Encode path segments only; leave already-safe slugs unchanged via rawurlencode.
+            $out = str_replace('{'.$key.'}', rawurlencode($val), $out);
+        }
+        if (str_contains($out, '{')) {
+            return null;
+        }
+
+        return $out;
     }
 
     private function validateSafeHttpUrl(string $url): ?string
