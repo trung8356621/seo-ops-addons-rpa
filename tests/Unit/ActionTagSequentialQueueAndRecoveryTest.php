@@ -728,6 +728,66 @@ final class ActionTagSequentialQueueAndRecoveryTest extends TestCase
         self::assertSame((int) $valid['session']->id, (int) $jobs->sole()->browser_session_id);
     }
 
+    public function test_collection_result_is_fenced_and_readable_in_campaign_history(): void
+    {
+        $schema = $this->capsule->schema(SocialAutomationServiceConfig::CONNECTION);
+        $schema->table('sa_accounts', fn (Blueprint $table) => $table->string('site_url')->nullable());
+        $schema->create('sa_collected_posts', function (Blueprint $table): void {
+            $table->char('scope_key', 64)->primary();
+            $table->json('snapshot');
+        });
+        $site = 'http://127.0.0.1:18846/facebook/groups/group';
+        $permalink = $site.'/posts/post';
+        $tag = $this->seedActionTagAndScript('facebook', 'facebook.collect_post');
+        $manifest = $tag['rel']->manifest;
+        $manifest['result_type'] = 'collection';
+        $manifest['collection_type'] = 'known_post_v1';
+        $manifest['steps'] = [];
+        $tag['rel']->update(['manifest' => $manifest]);
+        $client = $this->seedClient('facebook', 'collector');
+        $client['account']->forceFill(['site_url' => $site])->save();
+        $setup = $this->createV2RunningCampaign([['tag' => $tag['tag'], 'pkg' => $tag['pkg'], 'rel' => $tag['rel'], 'count' => 1]]);
+        $campaign = $setup['campaign'];
+        $content = $setup['contents']['facebook.collect_post'][0];
+        $input = ['target_post' => 'post', 'target_permalink' => $permalink.'?chaos=0'];
+        $content->update(['input' => $input]);
+        $assignment = SaCampaignContentAssignment::query()->where('campaign_content_id', $content->id)->sole();
+        $assignment->update(['input' => $input]);
+        $this->orchestrator->dispatchCampaign($campaign);
+        $claim = $this->orchestrator->claimNext($client['agent']->agent_uuid, [$client['session']->session_uuid], null, $this->installationId)['data'];
+        self::assertSame($input, $claim['input']);
+        $lease = ['attempt_id' => $claim['attempt_id'], 'lease_token' => $claim['lease_token']];
+        $this->orchestrator->acknowledge($claim['job_id'], $lease, null, $this->installationId);
+        $result = $lease + ['status' => 'succeeded', 'output' => [
+            'execution_digest' => $tag['rel']->execution_digest,
+            'collection' => [
+                'version' => 1, 'platform' => 'facebook', 'site_key' => 'facebook', 'group' => 'group', 'post_id' => 'post',
+                'permalink' => $permalink, 'observed_at' => '2026-12-04T03:00:00.000Z', 'status' => 'complete',
+                'coverage' => ['comments' => 'complete', 'stop_reason' => 'end_of_thread'],
+                'post' => ['content' => 'QA post', 'metrics' => ['share_count' => 0]],
+                'comments' => [
+                    ['comment_id' => 'parent', 'parent_comment_id' => null, 'content' => 'QA comment'],
+                    ['comment_id' => 'child', 'parent_comment_id' => 'parent', 'content' => 'QA reply'],
+                ],
+            ],
+        ]];
+        $invalid = $result;
+        $invalid['output']['collection']['post_id'] = 'wrong';
+        self::assertSame(['collection_result_invalid'], $this->orchestrator->result(
+            $claim['job_id'], $invalid, null, $this->installationId,
+        )['errors']);
+        $stale = array_replace($result, ['attempt_id' => (string) Str::uuid(), 'lease_token' => 'stale']);
+        self::assertFalse($this->orchestrator->result($claim['job_id'], $stale, null, $this->installationId)['ok']);
+        $table = $this->capsule->getConnection(SocialAutomationServiceConfig::CONNECTION)->table('sa_collected_posts');
+        self::assertSame(0, $table->count());
+        self::assertTrue($this->orchestrator->result($claim['job_id'], $result, null, $this->installationId)['ok']);
+        self::assertTrue($this->orchestrator->result($claim['job_id'], $result, null, $this->installationId)['idempotent']);
+        self::assertSame(1, $table->count());
+        $history = (new \Omnichannel\Addons\SocialAutomation\Services\CampaignContentHistoryService)->attemptsByContentId($campaign, [$content]);
+        self::assertSame('parent', $history[$content->id][0]['collection']['comments'][1]['parent_comment_id']);
+        self::assertSame(0, $history[$content->id][0]['collection']['post']['metrics']['share_count']);
+    }
+
     public function test_one_action_tag_three_clients_three_accounts_three_concurrent_jobs(): void
     {
         $t = $this->seedActionTagAndScript('site_b', 'site_b.create_post');

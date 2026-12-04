@@ -27,6 +27,9 @@ final class ScriptExecutionDigest
             'zoom' => $manifest['zoom'] ?? null,
             'groups' => $manifest['groups'] ?? null,
         ];
+        if (($manifest['result_type'] ?? null) === 'collection' && ($manifest['collection_type'] ?? null) === 'known_post_v1') {
+            $payload['collection_type'] = 'known_post_v1';
+        }
 
         return PackageDigest::sha256OfCanonicalJson($payload);
     }

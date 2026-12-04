@@ -279,8 +279,14 @@ final class PackagePublishValidator
         }
 
         $steps = $manifest['steps'] ?? null;
-        if (! is_array($steps) || ! array_is_list($steps) || $steps === []) {
+        $knownPost = ($manifest['result_type'] ?? null) === 'collection' && ($manifest['collection_type'] ?? null) === 'known_post_v1';
+        if ($knownPost && (array_key_exists('business_verification', $manifest) || array_key_exists('verification_mode', $manifest))) {
+            $errors[] = 'script_collection_verifier_forbidden';
+        }
+        if (! is_array($steps) || ! array_is_list($steps) || (! $knownPost && $steps === [])) {
             $errors[] = 'script_steps_required';
+        } elseif ($knownPost && $steps !== []) {
+            $errors[] = 'script_collection_steps_forbidden';
         } else {
             foreach ($steps as $i => $step) {
                 if (! is_array($step)) {

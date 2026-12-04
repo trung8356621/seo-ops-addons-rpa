@@ -178,6 +178,7 @@ final class CampaignContentHistoryService
                 'browser_uuid' => $session?->session_uuid !== null ? (string) $session->session_uuid : null,
                 'package_key' => (string) $job->package_key,
                 'package_version' => (string) $job->package_version,
+                'collection' => $result['collection'] ?? null,
                 'artifacts' => $artifacts,
             ];
         }
