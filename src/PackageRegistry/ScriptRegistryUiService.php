@@ -159,6 +159,8 @@ final class ScriptRegistryUiService
                     'sync_source' => $r->sync_source,
                     'created_by_user_id' => $r->created_by_user_id,
                     'steps' => $manifest['steps'] ?? [],
+                    'known_post_collector' => ($manifest['result_type'] ?? null) === 'collection'
+                        && ($manifest['collection_type'] ?? null) === 'known_post_v1',
                     'assets' => $manifest['assets'] ?? [],
                     'video_demo' => $manifest['video_demo'] ?? null,
                     'video_demo_status' => (string) ($mediaStatus['video_demo_status'] ?? 'missing'),

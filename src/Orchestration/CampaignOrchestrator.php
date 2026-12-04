@@ -2313,23 +2313,29 @@ final class CampaignOrchestrator
 
                 $from = (string) $job->status;
                 $result = $attrs['result'] ?? null;
+                if (is_array($result)) {
+                    unset($attrs['result']['collection_summary']);
+                }
                 if (is_array($result) && array_key_exists('collection', $result)) {
                     $campaign = SaCampaign::query()->find($job->campaign_id);
                     $pin = $this->actionScripts->jobScriptPin($job);
                     $store = app(\Omnichannel\Addons\SocialAutomation\Services\KnownPostCollectionStore::class);
                     $succeeded = $attemptStatus === CampaignAttemptStatus::Succeeded;
-                    if (! $campaign || ! $pin || (! $succeeded && $attemptStatus !== CampaignAttemptStatus::Failed)
+                    if (! $campaign || (string) $campaign->installation_id !== $installationId
+                        || (int) $job->account_id <= 0 || ! $pin || (! $succeeded && $attemptStatus !== CampaignAttemptStatus::Failed)
                         || ! is_array($result['collection'])) {
                         return ['ok' => false, 'errors' => ['collection_result_invalid']];
                     }
                     if (! SocialAutomationSchema::has('sa_collected_posts')) {
                         return ['ok' => false, 'errors' => ['schema_unavailable']];
                     }
-                    $collection = $store->validate($job, $pin, $result, $succeeded);
+                    $collection = $store->validate($job, $pin, $result, $succeeded, $installationId);
                     if ($collection === null) {
                         return ['ok' => false, 'errors' => ['collection_result_invalid']];
                     }
-                    $store->store($installationId, (int) $campaign->created_by_user_id, $collection);
+                    $attrs['result']['collection_summary'] = $store->store(
+                        $installationId, (int) $campaign->created_by_user_id, (int) $job->account_id, $collection,
+                    );
                     $attrs['result']['collection'] = $collection;
                 }
                 if ($attemptStatus === CampaignAttemptStatus::Succeeded) {

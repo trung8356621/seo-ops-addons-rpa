@@ -674,6 +674,13 @@ final class ScriptSyncService
             }
         }
 
+        // Retain a Collector demo association only for the execution it recorded.
+        if (($manifest['collection_type'] ?? null) === 'known_post_v1'
+            && ! array_key_exists('video_demo', $manifest)
+            && ScriptExecutionDigest::executionChanged($latestManifest, $manifest)) {
+            return $manifest;
+        }
+
         // Preserve existing Demo association in Normal Sync when omitted.
         if (! array_key_exists('video_demo', $manifest) && array_key_exists('video_demo', $latestManifest)) {
             $manifest['video_demo'] = $latestManifest['video_demo'];
@@ -777,6 +784,13 @@ final class ScriptSyncService
      */
     private function cloneReleaseMedia(SaPackageRelease $source, SaPackageRelease $target, array &$writtenStoragePaths): bool
     {
+        $targetDemo = $target->manifest['video_demo'] ?? [];
+        if (($target->manifest['collection_type'] ?? null) === 'known_post_v1'
+            && (($targetDemo['execution_digest'] ?? null) !== $target->execution_digest
+                || ($targetDemo['sha256'] ?? null) !== ($source->manifest['video_demo']['sha256'] ?? null))) {
+            return false;
+        }
+
         if (! Schema::connection(SocialAutomationServiceConfig::CONNECTION)->hasTable('sa_script_release_media')) {
             return false;
         }

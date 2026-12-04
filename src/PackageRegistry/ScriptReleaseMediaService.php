@@ -56,6 +56,18 @@ final class ScriptReleaseMediaService
             return ['ok' => false, 'errors' => ['script_release_not_found']];
         }
 
+        if (($release->manifest['collection_type'] ?? null) === 'known_post_v1') {
+            $demo = $release->manifest['video_demo'] ?? [];
+            $actualSha = hash('sha256', $binary);
+            if (($demo['execution_digest'] ?? null) !== $release->execution_digest
+                || ($demo['sha256'] ?? null) !== $actualSha
+                || ($checksumSha256 !== null && strtolower($checksumSha256) !== $actualSha)
+                || ($demo['reviewed'] ?? null) !== true
+                || ($demo['audio'] ?? null) !== false || ($demo['desktop_capture'] ?? null) !== false) {
+                return ['ok' => false, 'errors' => ['script_video_demo_execution_mismatch']];
+            }
+        }
+
         $sha = $checksumSha256 !== null && $checksumSha256 !== ''
             ? strtolower($checksumSha256)
             : hash('sha256', $binary);

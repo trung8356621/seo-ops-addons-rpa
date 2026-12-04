@@ -13,7 +13,7 @@ use Omnichannel\Addons\SocialAutomation\Support\SocialAutomationServiceConfig;
 final class KnownPostCollectionStore
 {
     /** Validate the observation against the fenced Campaign and pinned Collector release. */
-    public function validate(SaJob $job, array $pin, array $output, bool $succeeded): ?array
+    public function validate(SaJob $job, array $pin, array $output, bool $succeeded, string $installationId): ?array
     {
         $data = $output['collection'];
         $manifest = SaPackageRelease::query()->find($pin['release_id'] ?? null)?->manifest;
@@ -23,7 +23,7 @@ final class KnownPostCollectionStore
         $rows = $data['comments'] ?? null;
         $url = is_string($data['permalink'] ?? null) ? parse_url($data['permalink']) : false;
         $expectedUrl = is_string($input['target_permalink'] ?? null) ? parse_url($input['target_permalink']) : false;
-        $siteUrl = SaAccount::query()->find($job->account_id)?->site_url;
+        $siteUrl = SaAccount::query()->where('installation_id', $installationId)->find($job->account_id)?->site_url;
         $site = is_string($siteUrl) ? parse_url($siteUrl) : false;
         if (! is_array($data) || ($manifest['result_type'] ?? null) !== 'collection'
             || ($manifest['collection_type'] ?? null) !== 'known_post_v1'
@@ -79,32 +79,76 @@ final class KnownPostCollectionStore
         ];
     }
 
-    /** Called inside the same transaction that persists the terminal attempt. */
-    public function store(string $installationId, int $ownerId, array $observation): void
+    /** Returns the account's coverage summary at commit time. Attempt history holds the raw observation. */
+    public function store(string $installationId, int $ownerId, int $accountId, array $observation): array
     {
-        $key = hash('sha256', json_encode([$installationId, $ownerId, $observation['platform'],
-            $observation['site_key'], $observation['group'], $observation['post_id']], JSON_THROW_ON_ERROR));
+        // Post identity is shared, but visibility and therefore the collected view are account scoped.
+        // Version the key so unattributed legacy rows cannot seed an account's view.
+        $key = hash('sha256', json_encode(['account-v1', $installationId, $ownerId, $accountId,
+            $observation['platform'], $observation['site_key'], $observation['group'],
+            $observation['post_id'], $observation['permalink']], JSON_THROW_ON_ERROR));
         $table = DB::connection(SocialAutomationServiceConfig::CONNECTION)->table('sa_collected_posts');
-        $table->insertOrIgnore(['scope_key' => $key, 'snapshot' => json_encode($observation, JSON_THROW_ON_ERROR)]);
+        $table->insertOrIgnore(['scope_key' => $key, 'snapshot' => '{}']);
         $stored = $table->where('scope_key', $key)->lockForUpdate()->value('snapshot');
         $current = json_decode($stored, true, flags: JSON_THROW_ON_ERROR);
-        if (new \DateTimeImmutable($current['observed_at']) > new \DateTimeImmutable($observation['observed_at'])) {
-            return;
+
+        $receipt = array_intersect_key($observation, array_flip(['status', 'coverage', 'observed_at']));
+        $latest = $current['latest_observation'] ?? null;
+        if ($latest === null || new \DateTimeImmutable($latest['observed_at']) < new \DateTimeImmutable($receipt['observed_at'])) {
+            $latest = $receipt;
         }
-        foreach ($observation['post']['metrics'] as $name => $value) {
-            $observation['post']['metrics'][$name] = $value ?? $current['post']['metrics'][$name];
+        $lastComplete = $current['last_complete_observation'] ?? null;
+        $complete = $observation['status'] === 'complete';
+        if ($complete && ($lastComplete === null || new \DateTimeImmutable($lastComplete['observed_at']) < new \DateTimeImmutable($receipt['observed_at']))) {
+            $lastComplete = $receipt;
         }
-        foreach (['content', 'author', 'published_at'] as $name) {
-            $observation['post'][$name] ??= $current['post'][$name];
+
+        $rank = [(int) $complete, (new \DateTimeImmutable($observation['observed_at']))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u')];
+        $ranks = $current['field_ranks'] ?? [];
+        $post = $current['post'] ?? [];
+        foreach (['content', 'author', 'published_at'] as $field) {
+            $post[$field] = $this->mergeValue($post[$field] ?? null, $observation['post'][$field], "post:$field", $rank, $ranks);
         }
-        $comments = array_column($current['comments'], null, 'comment_id');
+        foreach ($observation['post']['metrics'] as $field => $value) {
+            $post['metrics'][$field] = $this->mergeValue($post['metrics'][$field] ?? null, $value, "metric:$field", $rank, $ranks);
+        }
+        $comments = array_column($current['comments'] ?? [], null, 'comment_id');
         foreach ($observation['comments'] as $row) {
             $id = $row['comment_id'];
-            $row['content'] ??= $comments[$id]['content'] ?? null;
-            $comments[$id] = $row;
+            // Parent identity is established when a comment is first observed. Retain existing edges.
+            $comment = $comments[$id] ?? $row;
+            $comment['content'] = $this->mergeValue($comment['content'], $row['content'], "comment:$id", $rank, $ranks);
+            $comments[$id] = $comment;
         }
-        $observation['comments'] = array_values($comments);
-        $table->where('scope_key', $key)->update(['snapshot' => json_encode($observation, JSON_THROW_ON_ERROR)]);
+
+        $snapshot = array_replace($observation, $lastComplete ?? $latest, [
+            'account_id' => $accountId,
+            'latest_observation' => $latest,
+            'last_complete_observation' => $lastComplete,
+            'post' => $post,
+            'comments' => array_values($comments),
+            'field_ranks' => $ranks,
+        ]);
+        $table->where('scope_key', $key)->update(['snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR)]);
+
+        return [
+            'latest_observation' => $latest,
+            'known_coverage' => $snapshot['coverage']['comments'],
+            'last_complete_at' => $lastComplete['observed_at'] ?? null,
+            'known_comment_count' => count($comments),
+        ];
+    }
+
+    /** Complete observations outrank partial values. Within a coverage class, newest known value wins. */
+    private function mergeValue(mixed $current, mixed $incoming, string $field, array $rank, array &$ranks): mixed
+    {
+        if ($incoming !== null && (! isset($ranks[$field]) || $rank > $ranks[$field])) {
+            $ranks[$field] = $rank;
+
+            return $incoming;
+        }
+
+        return $current;
     }
 
     private function identifier(mixed $value): bool

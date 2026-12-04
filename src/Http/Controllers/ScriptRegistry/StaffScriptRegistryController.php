@@ -386,6 +386,7 @@ final class StaffScriptRegistryController extends Controller
                 : null,
             'assets_complete' => self::assetsCompleteSummary($assets),
             'asset_count' => count($assets),
+            'known_post_collector' => ($release['known_post_collector'] ?? false) === true,
             'variable_count' => count($projection['variables']),
             'variables' => $projection['variables'],
             'variables_status' => $projection['status'],

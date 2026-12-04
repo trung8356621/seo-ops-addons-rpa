@@ -19,6 +19,7 @@ use Omnichannel\Addons\SocialAutomation\Enums\CampaignContentStatus;
 use Omnichannel\Addons\SocialAutomation\Enums\CampaignExecutionMode;
 use Omnichannel\Addons\SocialAutomation\Enums\CampaignRunMode;
 use Omnichannel\Addons\SocialAutomation\Enums\CampaignStatus;
+use Omnichannel\Addons\SocialAutomation\Models\SaAccount;
 use Omnichannel\Addons\SocialAutomation\Models\SaActionTag;
 use Omnichannel\Addons\SocialAutomation\Models\SaCampaign;
 use Omnichannel\Addons\SocialAutomation\Models\SaCampaignActionTag;
@@ -187,10 +188,23 @@ final class CampaignV2PlanService
 
         $campaignPlatform = count($platforms) === 1 ? (string) array_key_first($platforms) : 'multi';
 
+        $accountUuid = trim((string) ($input['account_id'] ?? ''));
+        if ($accountUuid !== '') {
+            $manifest = $preparedTags[0]['manifest_snapshot'] ?? [];
+            if (count($preparedTags) !== 1 || ($manifest['result_type'] ?? null) !== 'collection'
+                || ($manifest['collection_type'] ?? null) !== 'known_post_v1'
+                || ! SaAccount::query()->where('account_uuid', $accountUuid)
+                    ->where('installation_id', $installationId)->where('platform', $campaignPlatform)->exists()) {
+                return $this->fail(422, ['account_not_found_or_platform_mismatch'],
+                    ['account_id' => ['Choose an account for this Collector site.']]);
+            }
+        }
+
         try {
             $detail = DB::connection(SocialAutomationServiceConfig::CONNECTION)->transaction(function () use (
                 $name,
                 $campaignPlatform,
+                $accountUuid,
                 $mode,
                 $runMode,
                 $recheckSeconds,
@@ -217,6 +231,7 @@ final class CampaignV2PlanService
                         'v2_plan' => true,
                         'tag_count' => count($preparedTags),
                         'draft_revision' => 1,
+                        ...($accountUuid !== '' ? ['pinned_account_id' => $accountUuid] : []),
                     ],
                 ]);
 
@@ -556,6 +571,13 @@ final class CampaignV2PlanService
                             ['action_tags' => ['Action Tags cannot be removed after Campaign start.']]
                         );
                     }
+                }
+
+                if (! empty($meta['pinned_account_id']) && (count($preparedTags) !== 1
+                    || ! isset($platforms[$locked->platform])
+                    || ($preparedTags[0]['manifest_snapshot']['collection_type'] ?? null) !== 'known_post_v1')) {
+                    return $this->fail(422, ['pinned_account_site_immutable'],
+                        ['action_tags' => ['Keep one Collector tag on the pinned account site.']]);
                 }
 
                 $existingContents = SaCampaignContent::query()
@@ -1220,6 +1242,7 @@ final class CampaignV2PlanService
         ];
 
         $meta = is_array($campaign->meta) ? $campaign->meta : [];
+        $dto['account_id'] = $meta['pinned_account_id'] ?? null;
         $dto['plan_version'] = (int) ($campaign->plan_version ?? 2);
         $dto['revision'] = (int) (($meta['draft_revision'] ?? null) ?: 1);
         $dto['updated_at'] = $campaign->updated_at?->toIso8601String();

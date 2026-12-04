@@ -138,6 +138,33 @@ final class CampaignV2DraftPersistenceTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_collector_draft_pins_an_account_on_the_same_site_and_installation(): void
+    {
+        $fx = $this->seedMultiSiteFixture();
+        $release = $fx['rel_social_x'];
+        $release->update(['manifest' => array_replace($release->manifest, [
+            'result_type' => 'collection', 'collection_type' => 'known_post_v1', 'steps' => [],
+        ])]);
+        $account = SaAccount::query()->create([
+            'account_uuid' => 'f027f9e5-3fb0-4c83-bc20-062601460c77',
+            'installation_id' => 'other-installation',
+            'platform' => 'social_x',
+        ]);
+        $payload = [
+            'plan_version' => 2, 'name' => 'Collector account pin',
+            'account_id' => $account->account_uuid,
+            'action_tags' => [['action_tag_key' => 'social_x.publish', 'release_id' => $release->id]],
+        ];
+        self::assertSame(422, $this->controller->store($this->makeRequest($payload))->getStatusCode());
+        $account->update(['installation_id' => 'inst-v2-test', 'platform' => 'wrong-site']);
+        self::assertSame(422, $this->controller->store($this->makeRequest($payload))->getStatusCode());
+        $account->update(['platform' => 'social_x']);
+        $response = $this->controller->store($this->makeRequest($payload));
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+        self::assertSame($account->account_uuid, $response->getData(true)['data']['account_id']);
+        self::assertSame($account->account_uuid, SaCampaign::query()->sole()->meta['pinned_account_id']);
+    }
+
     public function test_01_02_03_04_10_11_15_create_v2_multi_tag_draft_across_sites_and_cms_with_round_trip(): void
     {
         $fx = $this->seedMultiSiteFixture();

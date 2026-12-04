@@ -785,6 +785,12 @@ final class ActionTagSequentialQueueAndRecoveryTest extends TestCase
                 ],
             ],
         ]];
+        $client['account']->forceFill(['installation_id' => 'wrong-installation'])->save();
+        self::assertSame(['collection_result_invalid'], $this->orchestrator->result(
+            $claim['job_id'], $result, null, $this->installationId,
+        )['errors']);
+        $client['account']->forceFill(['installation_id' => $this->installationId])->save();
+        $result['output']['collection_summary'] = ['known_comment_count' => 999];
         $invalid = $result;
         $invalid['output']['collection']['post_id'] = 'wrong';
         self::assertSame(['collection_result_invalid'], $this->orchestrator->result(
@@ -800,6 +806,8 @@ final class ActionTagSequentialQueueAndRecoveryTest extends TestCase
         $history = (new \Omnichannel\Addons\SocialAutomation\Services\CampaignContentHistoryService)->attemptsByContentId($campaign, [$content]);
         self::assertSame('parent', $history[$content->id][0]['collection']['comments'][1]['parent_comment_id']);
         self::assertSame(0, $history[$content->id][0]['collection']['post']['metrics']['share_count']);
+        self::assertSame('complete', $history[$content->id][0]['collection_summary']['known_coverage']);
+        self::assertSame(2, $history[$content->id][0]['collection_summary']['known_comment_count']);
     }
 
     public function test_one_action_tag_three_clients_three_accounts_three_concurrent_jobs(): void

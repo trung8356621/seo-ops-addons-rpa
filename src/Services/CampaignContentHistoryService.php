@@ -179,6 +179,7 @@ final class CampaignContentHistoryService
                 'package_key' => (string) $job->package_key,
                 'package_version' => (string) $job->package_version,
                 'collection' => $result['collection'] ?? null,
+                'collection_summary' => $result['collection_summary'] ?? null,
                 'artifacts' => $artifacts,
             ];
         }
