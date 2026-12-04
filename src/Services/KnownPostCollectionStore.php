@@ -28,19 +28,18 @@ final class KnownPostCollectionStore
         if (! is_array($data) || ($manifest['result_type'] ?? null) !== 'collection'
             || ($manifest['collection_type'] ?? null) !== 'known_post_v1'
             || ($output['execution_digest'] ?? null) !== ($pin['execution_digest'] ?? null)
-            || ($data['version'] ?? null) !== 1 || ($data['platform'] ?? null) !== 'facebook'
+            || ($data['version'] ?? null) !== 1
             || ($data['status'] ?? null) !== $status || ($data['coverage']['comments'] ?? null) !== $status
             || ! is_string($data['site_key'] ?? null) || $data['site_key'] !== ($job->payload['site_key'] ?? null)
-            || ! $this->identifier($data['group'] ?? null) || ! $this->identifier($data['post_id'] ?? null)
+            || ! $this->identifier($data['post_id'] ?? null)
             || $data['post_id'] !== ($input['target_post'] ?? null)
             || ! is_array($url) || ! is_array($expectedUrl) || ! is_array($site)
             || ($url['scheme'] ?? null) !== 'http' || ($url['host'] ?? null) !== '127.0.0.1'
             || ! isset($url['port']) || isset($url['user']) || isset($url['pass']) || isset($url['query']) || isset($url['fragment'])
-            || ($url['path'] ?? null) !== '/facebook/groups/'.$data['group'].'/posts/'.$data['post_id']
             || array_diff_assoc($url, $expectedUrl) !== []
             || ($site['scheme'] ?? null) !== $url['scheme'] || ($site['host'] ?? null) !== $url['host']
             || ($site['port'] ?? null) !== $url['port']
-            || ! preg_match('~^/facebook/groups/'.preg_quote($data['group'], '~').'(?:/|$)~', $site['path'] ?? '')
+            || ! $this->matchesScope($data, $url['path'] ?? '', $site['path'] ?? '')
             || ! $this->timestamp($data['observed_at'] ?? null)
             || ! is_array($post) || ! is_array($rows) || ! array_is_list($rows) || count($rows) > 250) {
             return null;
@@ -66,7 +65,7 @@ final class KnownPostCollectionStore
         }
 
         return [
-            'version' => 1, 'platform' => 'facebook', 'site_key' => $data['site_key'], 'group' => $data['group'],
+            'version' => 1, 'platform' => $data['platform'], 'site_key' => $data['site_key'], 'group' => $data['group'] ?? null,
             'post_id' => $data['post_id'], 'permalink' => $data['permalink'], 'observed_at' => $data['observed_at'],
             'status' => $status,
             'coverage' => ['comments' => $status, 'stop_reason' => $this->text($data['coverage']['stop_reason'] ?? null, 100)],
@@ -111,6 +110,22 @@ final class KnownPostCollectionStore
     private function identifier(mixed $value): bool
     {
         return is_string($value) && preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $value) === 1;
+    }
+
+    private function matchesScope(array $data, string $path, string $accountPath): bool
+    {
+        $group = $data['group'] ?? null;
+        return match ($data['platform'] ?? null) {
+            'facebook' => $this->identifier($group)
+                && $path === '/facebook/groups/'.$group.'/posts/'.$data['post_id']
+                && preg_match('~^/facebook/groups/'.preg_quote($group, '~').'(?:/|$)~', $accountPath) === 1,
+            'linkedin' => $group === null && $path === '/linkedin/feed/update/'.$data['post_id']
+                && preg_match('~^/linkedin(?:/|$)~', $accountPath) === 1,
+            'threads' => $group === null
+                && preg_match('~^(/threads/@[A-Za-z0-9_-]+)/post/'.preg_quote($data['post_id'], '~').'$~D', $path, $match) === 1
+                && preg_match('~^'.preg_quote($match[1], '~').'(?:/|$)~', $accountPath) === 1,
+            default => false,
+        };
     }
 
     private function timestamp(mixed $value): bool

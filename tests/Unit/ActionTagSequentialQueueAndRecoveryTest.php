@@ -728,7 +728,19 @@ final class ActionTagSequentialQueueAndRecoveryTest extends TestCase
         self::assertSame((int) $valid['session']->id, (int) $jobs->sole()->browser_session_id);
     }
 
-    public function test_collection_result_is_fenced_and_readable_in_campaign_history(): void
+    public static function knownPostCollectionScopes(): array
+    {
+        return [
+            'Facebook group' => ['facebook', '/facebook/groups/group', '/facebook/groups/group/posts/post', 'group'],
+            'LinkedIn' => ['linkedin', '/linkedin', '/linkedin/feed/update/post', null],
+            'Threads profile' => ['threads', '/threads/@qa-author', '/threads/@qa-author/post/post', null],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('knownPostCollectionScopes')]
+    public function test_collection_result_is_fenced_and_readable_in_campaign_history(
+        string $platform, string $accountPath, string $postPath, ?string $group,
+    ): void
     {
         $schema = $this->capsule->schema(SocialAutomationServiceConfig::CONNECTION);
         $schema->table('sa_accounts', fn (Blueprint $table) => $table->string('site_url')->nullable());
@@ -736,19 +748,21 @@ final class ActionTagSequentialQueueAndRecoveryTest extends TestCase
             $table->char('scope_key', 64)->primary();
             $table->json('snapshot');
         });
-        $site = 'http://127.0.0.1:18846/facebook/groups/group';
-        $permalink = $site.'/posts/post';
-        $tag = $this->seedActionTagAndScript('facebook', 'facebook.collect_post');
+        $origin = 'http://127.0.0.1:18846';
+        $site = $origin.$accountPath;
+        $permalink = $origin.$postPath;
+        $tagKey = $platform.'.collect_post';
+        $tag = $this->seedActionTagAndScript($platform, $tagKey);
         $manifest = $tag['rel']->manifest;
         $manifest['result_type'] = 'collection';
         $manifest['collection_type'] = 'known_post_v1';
         $manifest['steps'] = [];
         $tag['rel']->update(['manifest' => $manifest]);
-        $client = $this->seedClient('facebook', 'collector');
+        $client = $this->seedClient($platform, 'collector');
         $client['account']->forceFill(['site_url' => $site])->save();
         $setup = $this->createV2RunningCampaign([['tag' => $tag['tag'], 'pkg' => $tag['pkg'], 'rel' => $tag['rel'], 'count' => 1]]);
         $campaign = $setup['campaign'];
-        $content = $setup['contents']['facebook.collect_post'][0];
+        $content = $setup['contents'][$tagKey][0];
         $input = ['target_post' => 'post', 'target_permalink' => $permalink.'?chaos=0'];
         $content->update(['input' => $input]);
         $assignment = SaCampaignContentAssignment::query()->where('campaign_content_id', $content->id)->sole();
@@ -761,7 +775,7 @@ final class ActionTagSequentialQueueAndRecoveryTest extends TestCase
         $result = $lease + ['status' => 'succeeded', 'output' => [
             'execution_digest' => $tag['rel']->execution_digest,
             'collection' => [
-                'version' => 1, 'platform' => 'facebook', 'site_key' => 'facebook', 'group' => 'group', 'post_id' => 'post',
+                'version' => 1, 'platform' => $platform, 'site_key' => $platform, 'group' => $group, 'post_id' => 'post',
                 'permalink' => $permalink, 'observed_at' => '2026-12-04T03:00:00.000Z', 'status' => 'complete',
                 'coverage' => ['comments' => 'complete', 'stop_reason' => 'end_of_thread'],
                 'post' => ['content' => 'QA post', 'metrics' => ['share_count' => 0]],
