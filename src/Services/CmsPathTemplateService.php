@@ -176,10 +176,18 @@ final class CmsPathTemplateService
                 ->where('key', $key)
                 ->first();
 
+            $otherRootExists = SaPath::query()->where('site_id', $site->id)
+                ->where('url_pattern', '/')
+                ->when($existingPath !== null, fn ($query) => $query->whereKeyNot($existingPath->id))
+                ->exists();
+
             if ($existingPath instanceof SaPath) {
+                $canChangePattern = ! $existingPath->is_default;
                 $changed = false;
                 if ($override !== []) {
-                    if (isset($override['url_pattern']) && $override['url_pattern'] !== $existingPath->url_pattern) {
+                    if ($canChangePattern && isset($override['url_pattern'])
+                        && ($override['url_pattern'] !== '/' || ! $otherRootExists)
+                        && $override['url_pattern'] !== $existingPath->url_pattern) {
                         $existingPath->url_pattern = $override['url_pattern'];
                         $existingPath->path_inputs = PathPatternResolver::parseInputs($override['url_pattern']);
                         $changed = true;
@@ -207,8 +215,10 @@ final class CmsPathTemplateService
                     && (int) ($tpl['version'] ?? 1) > (int) ($existingPath->template_version ?? 1)
                 ) {
                     // Version-safe template propagation for non-overridden inherited paths
-                    $existingPath->url_pattern = $tpl['url_pattern'];
-                    $existingPath->path_inputs = PathPatternResolver::parseInputs($tpl['url_pattern']);
+                    if ($canChangePattern && ($tpl['url_pattern'] !== '/' || ! $otherRootExists)) {
+                        $existingPath->url_pattern = $tpl['url_pattern'];
+                        $existingPath->path_inputs = PathPatternResolver::parseInputs($tpl['url_pattern']);
+                    }
                     $existingPath->name = $tpl['name'];
                     if ($hasAuthCol) {
                         $existingPath->is_authentication = (bool) $tpl['is_authentication'];
@@ -228,6 +238,9 @@ final class CmsPathTemplateService
             }
 
             $urlPattern = $override['url_pattern'] ?? $tpl['url_pattern'];
+            if ($urlPattern === '/' && $otherRootExists) {
+                continue;
+            }
             $payload = [
                 'site_id' => $site->id,
                 'site_key' => $site->key,
@@ -262,10 +275,18 @@ final class CmsPathTemplateService
 
         $ensuredTags = [];
         foreach ($sitePaths as $path) {
+            if ($path->is_default && $path->cms_template_id === null) {
+                continue;
+            }
             $ensured = $this->ensureTagForPath($site, $path, $userId);
             if ($ensured['tag'] instanceof SaActionTag) {
                 $ensuredTags[] = $ensured['tag'];
             }
+        }
+
+        if (Schema::connection($site->getConnectionName())->hasColumn('sa_paths', 'is_default')) {
+            DefaultSitePath::ensure($site);
+            $sitePaths = $site->paths()->orderBy('id')->get()->all();
         }
 
         return [

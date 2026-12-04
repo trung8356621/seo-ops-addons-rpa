@@ -64,6 +64,7 @@ final class ActionRegistryCmsLifecycleTest extends TestCase
         $this->capsule->setEventDispatcher(new Dispatcher($app));
         $this->capsule->setAsGlobal();
         $this->capsule->bootEloquent();
+        SaPath::clearBootedModels();
 
         $app->instance('db', $this->capsule->getDatabaseManager());
         $app->instance('auth', new class {
@@ -282,6 +283,7 @@ final class ActionRegistryCmsLifecycleTest extends TestCase
 
     public function test_wordpress_site_create_and_update_resolves_templates_and_idempotent_tags(): void
     {
+        $this->defaultPathMigration()->up();
         $controller = new ActionRegistryController();
 
         $invalid = $controller->storeSite(Request::create('/sites', 'POST', [
@@ -302,12 +304,14 @@ final class ActionRegistryCmsLifecycleTest extends TestCase
         $created = $createRes->getData(true);
         self::assertTrue($created['ok']);
         self::assertSame('wordpress', $created['site']['cms_type']);
-        self::assertSame(2, $created['site']['paths_count']);
+        self::assertSame(3, $created['site']['paths_count']);
 
         $pathsByKey = [];
         foreach ($created['paths'] as $p) {
             $pathsByKey[$p['key']] = $p;
         }
+        self::assertTrue($pathsByKey['default']['is_default']);
+        self::assertSame('/', $pathsByKey['default']['url_pattern']);
         self::assertSame('/wp-admin/post-new.php', $pathsByKey['create_post']['url_pattern']);
         self::assertFalse($pathsByKey['create_post']['is_authentication']);
         self::assertSame('/wp-login.php', $pathsByKey['login']['url_pattern']);
@@ -356,6 +360,89 @@ final class ActionRegistryCmsLifecycleTest extends TestCase
         self::assertSame(2, SaActionTag::query()->count());
         self::assertSame($postTagId, (int) SaActionTag::query()->where('tag_key', 'wpblog.create_post')->value('id'));
         self::assertSame($loginTagId, (int) SaActionTag::query()->where('tag_key', 'wpblog.login')->value('id'));
+    }
+
+    private function defaultPathMigration(): \Illuminate\Database\Migrations\Migration
+    {
+        return require __DIR__.'/../../database/migrations/2026_12_04_010000_add_default_site_paths.php';
+    }
+
+    public function test_default_root_preserves_existing_auth_path_and_rejects_mutations(): void
+    {
+        $controller = new ActionRegistryController();
+        $created = $controller->storeSite(Request::create('/sites', 'POST', [
+            'name' => 'Legacy',
+            'key' => 'legacy',
+            'base_url' => 'https://legacy.example.test',
+        ]))->getData(true);
+        $siteId = $created['site']['id'];
+        $original = $controller->storePath(Request::create('/paths', 'POST', [
+            'site_id' => $siteId,
+            'name' => 'Old Home',
+            'key' => 'old_home',
+            'url_pattern' => '/',
+            'is_authentication' => true,
+        ]))->getData(true);
+        $rootId = $original['path']['id'];
+        $missingRootSite = $controller->storeSite(Request::create('/sites', 'POST', [
+            'name' => 'Legacy without Root',
+            'key' => 'legacy_without_root',
+            'base_url' => 'https://missing-root.example.test',
+        ]))->getData(true);
+        $this->assertSame(0, $missingRootSite['site']['paths_count']);
+        $migration = $this->defaultPathMigration();
+        $migration->up();
+        $migration->up();
+
+        $backfilled = SaPath::query()->where('site_id', $missingRootSite['site']['id'])->sole();
+        self::assertSame('/', $backfilled->url_pattern);
+        self::assertTrue($backfilled->is_default);
+        $root = SaPath::query()->findOrFail($rootId);
+        self::assertTrue($root->is_default);
+        self::assertTrue($root->is_authentication);
+        self::assertSame('Old Home', $root->name);
+        self::assertSame($rootId, (int) SaActionTag::query()->where('tag_key', 'legacy.old_home')->firstOrFail()->path_id);
+        self::assertSame(1, SaPath::query()->where('site_id', $siteId)->where('url_pattern', '/')->count());
+
+        $edit = $controller->updatePath(Request::create('/paths', 'PATCH', [
+            'url_pattern' => '/elsewhere',
+        ]), $rootId);
+        self::assertSame(422, $edit->getStatusCode());
+        self::assertSame('default_path_protected', $edit->getData(true)['error']);
+        $duplicate = $controller->storePath(Request::create('/paths', 'POST', [
+            'site_id' => $siteId,
+            'name' => 'Duplicate',
+            'url_pattern' => ' / ',
+        ]));
+        self::assertSame('root_path_exists', $duplicate->getData(true)['error']);
+
+        $metadata = $controller->updatePath(Request::create('/paths', 'PUT', [
+            'name' => 'Default',
+            'url_pattern' => '/',
+            'description' => 'Root path description',
+        ]), $rootId)->getData(true);
+        self::assertSame('Default', $metadata['path']['name']);
+        self::assertTrue($metadata['path']['is_authentication']);
+
+        $newSite = $controller->storeSite(Request::create('/sites', 'POST', [
+            'name' => 'New Sandbox',
+            'key' => 'new_sandbox',
+            'base_url' => 'https://new.example.test',
+        ]))->getData(true);
+        self::assertSame(1, $newSite['site']['paths_count']);
+        $newRoot = $newSite['paths'][0];
+        self::assertSame('/', $newRoot['url_pattern']);
+        self::assertTrue($newRoot['is_default']);
+        $tag = $controller->storeTag(Request::create('/tags', 'POST', [
+            'site_id' => $newSite['site']['id'],
+            'path_id' => $newRoot['id'],
+        ]));
+        self::assertSame(200, $tag->getStatusCode());
+        self::assertSame($newRoot['id'], (int) SaActionTag::query()->where('tag_key', 'new_sandbox.default')->firstOrFail()->path_id);
+
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage('default_path_protected');
+        $root->delete();
     }
 
     public function test_compatibility_with_existing_mayhopphat_tags_and_bindings(): void

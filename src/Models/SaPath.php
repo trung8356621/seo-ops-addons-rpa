@@ -23,6 +23,7 @@ class SaPath extends Model
 
     protected $casts = [
         'path_inputs' => 'array',
+        'is_default' => 'boolean',
         'is_authentication' => 'boolean',
         'cms_template_id' => 'integer',
         'is_override' => 'boolean',
@@ -31,7 +32,16 @@ class SaPath extends Model
 
     protected static function booted(): void
     {
+        static::deleting(function (SaPath $path): void {
+            if ($path->getOriginal('is_default')) {
+                throw new \DomainException('default_path_protected');
+            }
+        });
+
         static::saving(function (SaPath $path): void {
+            if ($path->getOriginal('is_default') && $path->isDirty(['url_pattern', 'is_default'])) {
+                throw new \DomainException('default_path_protected');
+            }
             if (empty($path->path_inputs) && ! empty($path->url_pattern)) {
                 $path->path_inputs = PathPatternResolver::parseInputs($path->url_pattern);
             }

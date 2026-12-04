@@ -296,6 +296,10 @@ final class ActionRegistryController
             $urlPattern = '/'.$urlPattern;
         }
 
+        if ($urlPattern === '/' && $site->paths()->where('url_pattern', '/')->exists()) {
+            return response()->json(['ok' => false, 'error' => 'root_path_exists'], 422);
+        }
+
         $key = $rawKey !== '' ? preg_replace('/[^a-z0-9_-]/', '', $rawKey) : preg_replace('/[^a-z0-9_-]/', '', strtolower(str_replace(' ', '_', $name)));
         if ($key === '') {
             $key = 'path_'.bin2hex(random_bytes(3));
@@ -380,12 +384,20 @@ final class ActionRegistryController
         $urlPattern = trim((string) $request->input('url_pattern', ''));
         $description = trim((string) $request->input('description', ''));
 
-        if ($name !== '') {
+        if ($name !== '' && ! $path->is_default) {
             $path->name = $name;
         }
         if ($urlPattern !== '') {
             if (! str_starts_with($urlPattern, '/')) {
                 $urlPattern = '/'.$urlPattern;
+            }
+            if ($urlPattern !== $path->url_pattern) {
+                if ($path->is_default) {
+                    return response()->json(['ok' => false, 'error' => 'default_path_protected'], 422);
+                }
+                if ($urlPattern === '/' && SaPath::query()->where('site_id', $path->site_id)->where('url_pattern', '/')->exists()) {
+                    return response()->json(['ok' => false, 'error' => 'root_path_exists'], 422);
+                }
             }
             $path->url_pattern = $urlPattern;
             $path->path_inputs = PathPatternResolver::parseInputs($urlPattern);
@@ -798,7 +810,8 @@ final class ActionRegistryController
             'site_id' => (int) $p->site_id,
             'site_key' => $p->site_key,
             'key' => $p->key,
-            'name' => $p->name,
+            'name' => $p->is_default ? 'Default' : $p->name,
+            'is_default' => (bool) $p->is_default,
             'url_pattern' => $p->url_pattern,
             'path_inputs' => $inputs,
             'description' => $p->description,
