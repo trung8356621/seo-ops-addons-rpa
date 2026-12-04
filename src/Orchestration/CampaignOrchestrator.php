@@ -33,6 +33,7 @@ use Omnichannel\Addons\SocialAutomation\Models\SaAccount;
 use Omnichannel\Addons\SocialAutomation\Models\SaAccountDeviceAffinity;
 use Omnichannel\Addons\SocialAutomation\Models\SaAccountExecutionLease;
 use Omnichannel\Addons\SocialAutomation\Models\SaAgent;
+use Omnichannel\Addons\SocialAutomation\Models\SaClientApiKey;
 use Omnichannel\Addons\SocialAutomation\Models\SaArtifact;
 use Omnichannel\Addons\SocialAutomation\Models\SaBrowserSession;
 use Omnichannel\Addons\SocialAutomation\Models\SaCampaign;
@@ -1807,9 +1808,18 @@ final class CampaignOrchestrator
             ->groupBy('agent_id')
             ->pluck('cnt', 'agent_id');
 
-        $agents = SaAgent::query()
+        $installationAgents = SaAgent::query()
             ->where('installation_id', $campaign->installation_id)
-            ->get()
+            ->get();
+        $keyIds = $installationAgents->pluck('client_api_key_id')->filter()->unique();
+        $activeKeys = $keyIds->isEmpty() ? [] : SaClientApiKey::query()
+            ->where('installation_id', $campaign->installation_id)
+            ->whereIn('id', $keyIds)
+            ->whereNull('revoked_at')
+            ->pluck('id')->flip()->all();
+        $agents = $installationAgents
+            ->filter(static fn (SaAgent $agent): bool => $agent->client_api_key_id === null
+                || isset($activeKeys[$agent->client_api_key_id]))
             ->map(function (SaAgent $a) use ($executingByAgent): array {
                 return [
                     'agent_id' => $a->id,
@@ -2054,6 +2064,13 @@ final class CampaignOrchestrator
 
         $agent = SaAgent::query()->lockForUpdate()->find($session->agent_id);
         if (! $agent instanceof SaAgent) {
+            return null;
+        }
+        if ($agent->client_api_key_id !== null && ! SaClientApiKey::query()
+            ->whereKey($agent->client_api_key_id)
+            ->where('installation_id', $campaign->installation_id)
+            ->whereNull('revoked_at')
+            ->lockForUpdate()->first()) {
             return null;
         }
 

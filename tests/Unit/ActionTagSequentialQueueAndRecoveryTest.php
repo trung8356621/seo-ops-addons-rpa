@@ -702,6 +702,32 @@ final class ActionTagSequentialQueueAndRecoveryTest extends TestCase
         self::assertSame(5, SaJob::query()->where('campaign_id', $camp->id)->count());
     }
 
+    public function test_fresh_dispatch_skips_online_agent_linked_to_a_revoked_key(): void
+    {
+        $this->capsule->schema(SocialAutomationServiceConfig::CONNECTION)->create('sa_client_api_keys', function (Blueprint $table): void {
+            $table->id();
+            $table->string('installation_id');
+            $table->timestamp('revoked_at')->nullable();
+        });
+        $t = $this->seedActionTagAndScript('site_a', 'site_a.create_post');
+        $revoked = $this->seedClient('site_a', 'revoked-client');
+        $valid = $this->seedClient('site_a', 'valid-client');
+        $keys = $this->capsule->getConnection(SocialAutomationServiceConfig::CONNECTION)->table('sa_client_api_keys');
+        $revoked['agent']->update(['client_api_key_id' => $keys->insertGetId([
+            'installation_id' => $this->installationId, 'revoked_at' => now(),
+        ])]);
+        $valid['agent']->update(['client_api_key_id' => $keys->insertGetId([
+            'installation_id' => $this->installationId, 'revoked_at' => null,
+        ])]);
+        $setup = $this->createV2RunningCampaign([['tag' => $t['tag'], 'pkg' => $t['pkg'], 'rel' => $t['rel'], 'count' => 2]]);
+        $this->orchestrator->dispatchCampaign($setup['campaign']);
+
+        $jobs = SaJob::query()->where('campaign_id', $setup['campaign']->id)->get();
+        self::assertCount(1, $jobs);
+        self::assertSame((int) $valid['agent']->id, (int) $jobs->sole()->agent_id);
+        self::assertSame((int) $valid['session']->id, (int) $jobs->sole()->browser_session_id);
+    }
+
     public function test_one_action_tag_three_clients_three_accounts_three_concurrent_jobs(): void
     {
         $t = $this->seedActionTagAndScript('site_b', 'site_b.create_post');
